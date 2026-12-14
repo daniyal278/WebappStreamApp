@@ -5,16 +5,18 @@ const path = require("path");
 const crypto = require("crypto");
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 const DOMAIN_SUFFIX = "@streamapp2026.com";
 
 const uploadDir = path.join(__dirname, "uploads");
 const dbPath = path.join(__dirname, "posts.json");
 const usersPath = path.join(__dirname, "users.json");
+const requestsPath = path.join(__dirname, "requests.json");
 
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 if (!fs.existsSync(dbPath)) fs.writeFileSync(dbPath, "[]", "utf8");
 if (!fs.existsSync(usersPath)) fs.writeFileSync(usersPath, "[]", "utf8");
+if (!fs.existsSync(requestsPath)) fs.writeFileSync(requestsPath, "[]", "utf8");
 
 const storage = multer.diskStorage({
     destination: (_, __, cb) => cb(null, uploadDir),
@@ -58,6 +60,7 @@ function readPosts() {
     if (!Array.isArray(raw)) return [];
     return raw.map((p) => ({
         ...p,
+        price: Number.isFinite(Number(p.price)) ? Math.max(0, Number(p.price)) : 0,
         likes: Array.isArray(p.likes) ? p.likes : [],
         comments: Array.isArray(p.comments) ? p.comments : []
     }));
@@ -69,11 +72,24 @@ function writePosts(posts) {
 
 function readUsers() {
     const raw = readJson(usersPath, []);
-    return Array.isArray(raw) ? raw : [];
+    if (!Array.isArray(raw)) return [];
+    return raw.map((u) => ({
+        ...u,
+        cart: Array.isArray(u.cart) ? u.cart : []
+    }));
 }
 
 function writeUsers(users) {
     writeJson(usersPath, users);
+}
+
+function readRequests() {
+    const raw = readJson(requestsPath, []);
+    return Array.isArray(raw) ? raw : [];
+}
+
+function writeRequests(reqs) {
+    writeJson(requestsPath, reqs);
 }
 
 function normalizeHandle(raw) {
@@ -119,7 +135,8 @@ function formatPublicUser(user) {
         email: user.email,
         status: user.status || "Online",
         createdAt: user.createdAt,
-        postCount
+        postCount,
+        cart: Array.isArray(user.cart) ? user.cart : []
     };
 }
 
@@ -176,6 +193,7 @@ app.post("/api/auth/register", (req, res) => {
         email,
         status: "Online",
         passwordHash: hashPassword(password),
+        cart: [],
         createdAt: new Date().toISOString()
     };
 
@@ -297,6 +315,9 @@ app.post("/api/posts", upload.single("photo"), (req, res) => {
     }
 
     const note = (req.body.note || "").trim();
+    const rawPrice = Number(req.body.price);
+    const price = Number.isFinite(rawPrice) && rawPrice >= 0 ? Math.round(rawPrice) : 0;
+
     if (!note && !req.file) {
         return res.status(400).json({ error: "Provide a note or a photo/video." });
     }
@@ -307,6 +328,7 @@ app.post("/api/posts", upload.single("photo"), (req, res) => {
         author: currentUser.name,
         authorEmail: currentUser.email,
         note,
+        price,
         fileName: req.file ? req.file.originalname : null,
         fileUrl: req.file ? `/uploads/${req.file.filename}` : null,
         createdAt: new Date().toISOString(),
@@ -365,6 +387,149 @@ app.post("/api/posts/:id/comments", (req, res) => {
 
     writePosts(posts);
     res.status(201).json(post);
+});
+
+// Cart endpoints for signed-in buyer (User B)
+app.get("/api/cart", (req, res) => {
+    const currentUser = getCurrentUser(req);
+    if (!currentUser) return res.status(401).json({ error: "Sign in first." });
+    const posts = readPosts();
+    const items = (currentUser.cart || [])
+        .map((postId) => posts.find((p) => p.id === postId))
+        .filter(Boolean);
+    res.json({ items });
+});
+
+app.post("/api/cart/add", (req, res) => {
+    const currentUser = getCurrentUser(req);
+    if (!currentUser) {
+        return res.status(401).json({ error: "Sign up or sign in first to add to cart." });
+    }
+    const postId = String(req.body.postId || "");
+    const posts = readPosts();
+    const post = posts.find((p) => p.id === postId);
+    if (!post || !post.fileUrl) {
+        return res.status(404).json({ error: "Photo not found." });
+    }
+    if (post.authorEmail === currentUser.email) {
+        return res.status(400).json({ error: "You cannot buy your own uploaded photo." });
+    }
+
+    const users = readUsers();
+    const idx = users.findIndex((u) => u.email === currentUser.email);
+    if (idx === -1) return res.status(404).json({ error: "User not found." });
+
+    if (!users[idx].cart.includes(postId)) {
+        users[idx].cart.push(postId);
+        writeUsers(users);
+    }
+
+    const items = users[idx].cart.map((id) => posts.find((p) => p.id === id)).filter(Boolean);
+    res.json({ items, user: formatPublicUser(users[idx]) });
+});
+
+app.post("/api/cart/remove", (req, res) => {
+    const currentUser = getCurrentUser(req);
+    if (!currentUser) return res.status(401).json({ error: "Sign in first." });
+    const postId = String(req.body.postId || "");
+    const users = readUsers();
+    const idx = users.findIndex((u) => u.email === currentUser.email);
+    if (idx === -1) return res.status(404).json({ error: "User not found." });
+
+    users[idx].cart = users[idx].cart.filter((id) => id !== postId);
+    writeUsers(users);
+    const posts = readPosts();
+    const items = users[idx].cart.map((id) => posts.find((p) => p.id === id)).filter(Boolean);
+    res.json({ items, user: formatPublicUser(users[idx]) });
+});
+
+// Purchase requests: User B applies to buy -> User A clicks Yes or No
+app.post("/api/purchase-requests", (req, res) => {
+    const currentUser = getCurrentUser(req);
+    if (!currentUser) {
+        return res.status(401).json({ error: "Sign in first to apply." });
+    }
+
+    const postId = String(req.body.postId || "");
+    const posts = readPosts();
+    const post = posts.find((p) => p.id === postId);
+    if (!post) {
+        return res.status(404).json({ error: "Photo not found." });
+    }
+    if (post.authorEmail === currentUser.email) {
+        return res.status(400).json({ error: "You are already the owner of this photo." });
+    }
+
+    const requests = readRequests();
+    const existingPending = requests.find(
+        (r) => r.postId === post.id && r.buyerEmail === currentUser.email && r.status === "pending"
+    );
+    if (existingPending) {
+        return res.status(409).json({ error: "You already sent a pending request for this photo." });
+    }
+
+    const newReq = {
+        id: Date.now().toString() + "-" + crypto.randomBytes(3).toString("hex"),
+        postId: post.id,
+        postNote: post.note || "",
+        fileUrl: post.fileUrl,
+        fileName: post.fileName || "photo",
+        price: post.price || 0,
+        sellerName: post.author,
+        sellerEmail: post.authorEmail,
+        buyerName: currentUser.name,
+        buyerEmail: currentUser.email,
+        message: `${currentUser.name} (${currentUser.email}) wants to buy your picture.`,
+        status: "pending", // "pending" | "accepted" | "declined"
+        createdAt: new Date().toISOString()
+    };
+
+    requests.unshift(newReq);
+    writeRequests(requests);
+
+    // Remove purchased/applied item from buyer's cart so cart stays clean
+    const users = readUsers();
+    const uIdx = users.findIndex((u) => u.email === currentUser.email);
+    if (uIdx > -1) {
+        users[uIdx].cart = users[uIdx].cart.filter((id) => id !== post.id);
+        writeUsers(users);
+    }
+
+    res.status(201).json({ request: newReq });
+});
+
+app.get("/api/purchase-requests", (req, res) => {
+    const currentUser = getCurrentUser(req);
+    if (!currentUser) return res.status(401).json({ error: "Sign in first." });
+
+    const all = readRequests();
+    const incoming = all.filter((r) => r.sellerEmail === currentUser.email);
+    const outgoing = all.filter((r) => r.buyerEmail === currentUser.email);
+    res.json({ incoming, outgoing });
+});
+
+app.post("/api/purchase-requests/:id/respond", (req, res) => {
+    const currentUser = getCurrentUser(req);
+    if (!currentUser) return res.status(401).json({ error: "Sign in first." });
+
+    const decision = String(req.body.decision || "").toLowerCase(); // "yes" or "no"
+    if (decision !== "yes" && decision !== "no") {
+        return res.status(400).json({ error: "Decision must be 'yes' or 'no'." });
+    }
+
+    const requests = readRequests();
+    const idx = requests.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: "Request not found." });
+
+    if (requests[idx].sellerEmail !== currentUser.email) {
+        return res.status(403).json({ error: "Only the photo owner can respond to this request." });
+    }
+
+    requests[idx].status = decision === "yes" ? "accepted" : "declined";
+    requests[idx].respondedAt = new Date().toISOString();
+    writeRequests(requests);
+
+    res.json({ request: requests[idx] });
 });
 
 app.listen(PORT, () => {

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Float Board</title>
+    <style>
+        :root {
+            --bg: #f4f4f2;
+            --surface: #ffffff;
+            --surface-subtle: #f8f8f6;
+            --ink: #141414;
+            --muted: #666662;
+            --border: #dcdcd7;
+            --border-strong: #141414;
+            --accent: #141414;
+            --accent-hover: #2b2b2b;
+            --accent-text: #ffffff;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--bg);
+            color: var(--ink);
+            font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+            font-size: 15px;
+            line-height: 1.5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 20px 64px;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        @keyframes floatBob {
+            0%, 100% {
+                transform: translate3d(0, 0px, 0);
+            }
+            50% {
+                transform: translate3d(0, -5px, 0);
+            }
+        }
+
+        @keyframes cardEnter {
+            from {
+                opacity: 0;
+                transform: translate3d(0, 10px, 0);
+            }
+            to {
+                opacity: 1;
+                transform: translate3d(0, 0px, 0);
+            }
+        }
+
+        .floating {
+            will-change: transform;
+            animation: floatBob 4.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+        }
+
+        .panel:focus-within,
+        .post-card:hover {
+            animation-play-state: paused;
+        }
+
+        .panel {
+            width: 100%;
+            max-width: 460px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            padding: 24px;
+            box-shadow: 0 14px 34px rgba(20, 20, 20, 0.06);
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .text-input {
+            width: 100%;
+            height: 48px;
+            padding: 0 18px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            background: var(--surface-subtle);
+            color: var(--ink);
+            font-family: inherit;
+            font-size: 15px;
+            letter-spacing: -0.01em;
+            transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+            outline: none;
+        }
+
+        .text-input::placeholder {
+            color: var(--muted);
+        }
+
+        .text-input:focus {
+            background: var(--surface);
+            border-color: var(--border-strong);
+            box-shadow: 0 0 0 3px rgba(20, 20, 20, 0.08);
+        }
+
+        .file-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .file-input-hidden {
+            display: none;
+        }
+
+        .btn {
+            height: 46px;
+            padding: 0 22px;
+            border-radius: 999px;
+            font-family: inherit;
+            font-size: 14.5px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: transform 0.16s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+            user-select: none;
+        }
+
+        .btn:active {
+            transform: scale(0.97);
+        }
+
+        .btn-secondary {
+            background: var(--surface-subtle);
+            color: var(--ink);
+            border: 1px solid var(--border);
+        }
+
+        .btn-secondary:hover {
+            background: #ecece8;
+            border-color: #b8b8b2;
+        }
+
+        .btn-primary {
+            width: 100%;
+            height: 50px;
+            background: var(--accent);
+            color: var(--accent-text);
+            border: 1px solid var(--accent);
+            box-shadow: 0 6px 16px rgba(20, 20, 20, 0.14);
+        }
+
+        .btn-primary:hover {
+            background: var(--accent-hover);
+            border-color: var(--accent-hover);
+            transform: translateY(-1px);
+            box-shadow: 0 10px 22px rgba(20, 20, 20, 0.18);
+        }
+
+        .btn-primary:active {
+            transform: translateY(0) scale(0.98);
+        }
+
+        .file-name {
+            flex: 1;
+            min-width: 130px;
+            font-size: 13.5px;
+            color: var(--muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .divider {
+            height: 1px;
+            background: var(--border);
+            margin: 2px 0;
+        }
+
+        #feed {
+            width: 100%;
+            max-width: 460px;
+            margin-top: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .post-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 22px;
+            padding: 18px 20px;
+            box-shadow: 0 10px 26px rgba(20, 20, 20, 0.05);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            animation: cardEnter 0.35s cubic-bezier(0.22, 1, 0.36, 1) both,
+                       floatBob 5s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+        }
+
+        .post-card:nth-child(2n) {
+            animation-delay: -1.4s;
+        }
+
+        .post-card:nth-child(3n) {
+            animation-delay: -2.8s;
+        }
+
+        .post-card p {
+            margin: 0;
+            font-size: 15px;
+            color: var(--ink);
+            word-break: break-word;
+        }
+
+        .post-card img {
+            max-width: 100%;
+            width: 100%;
+            max-height: 300px;
+            object-fit: cover;
+            border-radius: 14px;
+            display: block;
+        }
+
+        .empty-state {
+            text-align: center;
+            color: var(--muted);
+            font-size: 14px;
+            padding: 16px 8px;
+        }
+    </style>
+</head>
+<body>
+    <div class="panel floating">
+        <input id="noteInput" class="text-input" type="text" placeholder="Write a note..." />
+
+        <div class="file-row">
+            <label for="photoInput" class="btn btn-secondary">Choose Photo</label>
+            <input id="photoInput" class="file-input-hidden" type="file" accept="image/*" />
+            <span id="fileNameLabel" class="file-name">No photo selected</span>
+        </div>
+
+        <button id="saveNoteBtn" class="btn btn-primary" type="button">Save Post</button>
+
+        <div class="divider"></div>
+
+        <input id="searchInput" class="text-input" type="search" placeholder="Search notes or photos..." />
+    </div>
+
+    <div id="feed"></div>
+
+    <script>
+        const noteInput = document.getElementById("noteInput");
+        const photoInput = document.getElementById("photoInput");
+        const fileNameLabel = document.getElementById("fileNameLabel");
+        const saveNoteBtn = document.getElementById("saveNoteBtn");
+        const searchInput = document.getElementById("searchInput");
+        const feed = document.getElementById("feed");
+
+        photoInput.addEventListener("change", () => {
+            const selected = photoInput.files[0];
+            fileNameLabel.textContent = selected ? selected.name : "No photo selected";
+        });
+
+        function renderFeed(posts) {
+            feed.innerHTML = "";
+
+            if (!posts.length) {
+                const empty = document.createElement("div");
+                empty.className = "empty-state";
+                empty.textContent = searchInput.value.trim()
+                    ? "No matching notes or photos found."
+                    : "Nothing posted yet. Add a note or photo above.";
+                feed.appendChild(empty);
+                return;
+            }
+
+            for (const post of posts) {
+                const card = document.createElement("div");
+                card.className = "post-card";
+
+                if (post.note) {
+                    const p = document.createElement("p");
+                    p.textContent = post.note;
+                    card.appendChild(p);
+                }
+
+                if (post.fileUrl) {
+                    const img = document.createElement("img");
+                    img.src = post.fileUrl;
+                    img.alt = post.fileName || "Uploaded photo";
+                    card.appendChild(img);
+                }
+
+                feed.appendChild(card);
+            }
+        }
+
+        async function loadPosts(query = "") {
+            const res = await fetch(`/api/posts?q=${encodeURIComponent(query)}`);
+            const data = await res.json();
+            renderFeed(data);
+        }
+
+        saveNoteBtn.addEventListener("click", async () => {
+            const formData = new FormData();
+            formData.append("note", noteInput.value.trim());
+            if (photoInput.files[0]) {
+                formData.append("photo", photoInput.files[0]);
+            }
+
+            if (!formData.get("note") && !photoInput.files[0]) return;
+
+            saveNoteBtn.disabled = true;
+            saveNoteBtn.textContent = "Saving...";
+
+            try {
+                await fetch("/api/posts", { method: "POST", body: formData });
+                noteInput.value = "";
+                photoInput.value = "";
+                fileNameLabel.textContent = "No photo selected";
+                await loadPosts(searchInput.value);
+            } finally {
+                saveNoteBtn.disabled = false;
+                saveNoteBtn.textContent = "Save Post";
+            }
+        });
+
+        searchInput.addEventListener("input", () => {
+            loadPosts(searchInput.value);
+        });
+
+        loadPosts();
+    </script>
+</body>
+</html>

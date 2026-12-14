@@ -1,0 +1,131 @@
+﻿const express = require("express");
+const multer = require("multer");
+const fs = require("fs");
+const path = require("path");
+
+const app = express();
+const PORT = 3000;
+
+const uploadDir = path.join(__dirname, "uploads");
+const dbPath = path.join(__dirname, "posts.json");
+
+if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
+if (!fs.existsSync(dbPath)) fs.writeFileSync(dbPath, "[]", "utf8");
+
+const storage = multer.diskStorage({
+    destination: (_, __, cb) => cb(null, uploadDir),
+    filename: (_, file, cb) => {
+        const safeName = Date.now() + "-" + file.originalname.replace(/\s+/g, "-");
+        cb(null, safeName);
+    }
+});
+
+const upload = multer({
+    storage,
+    limits: { fileSize: 100 * 1024 * 1024 }
+});
+
+const mimeTypes = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".ogg": "video/ogg",
+    ".mov": "video/quicktime",
+    ".m4v": "video/mp4"
+};
+
+app.use(express.static(path.join(__dirname, "public")));
+app.use("/uploads", express.static(uploadDir));
+app.use(express.json());
+
+function readPosts() {
+    try {
+        return JSON.parse(fs.readFileSync(dbPath, "utf8"));
+    } catch {
+        return [];
+    }
+}
+
+function writePosts(posts) {
+    fs.writeFileSync(dbPath, JSON.stringify(posts, null, 2), "utf8");
+}
+
+app.get("/stream/:filename", (req, res) => {
+    const safeFile = path.basename(req.params.filename);
+    const filePath = path.join(uploadDir, safeFile);
+
+    if (!fs.existsSync(filePath)) {
+        return res.status(404).send("Media not found.");
+    }
+
+    const ext = path.extname(safeFile).toLowerCase();
+    const contentType = mimeTypes[ext] || "application/octet-stream";
+    const stat = fs.statSync(filePath);
+    const fileSize = stat.size;
+    const range = req.headers.range;
+
+    if (!range) {
+        res.writeHead(200, {
+            "Content-Length": fileSize,
+            "Content-Type": contentType,
+            "Accept-Ranges": "bytes"
+        });
+        fs.createReadStream(filePath).pipe(res);
+        return;
+    }
+
+    const parts = range.replace(/bytes=/, "").split("-");
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+
+    if (isNaN(start) || isNaN(end) || start > end || end >= fileSize) {
+        return res.status(416).set("Content-Range", `bytes */${fileSize}`).end();
+    }
+
+    const chunkSize = end - start + 1;
+    res.writeHead(206, {
+        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": chunkSize,
+        "Content-Type": contentType
+    });
+
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+});
+
+app.get("/api/posts", (req, res) => {
+    const q = (req.query.q || "").trim().toLowerCase();
+    const posts = readPosts();
+    if (!q) return res.json(posts);
+
+    const filtered = posts.filter((item) =>
+        (item.note || "").toLowerCase().includes(q) ||
+        (item.author || "").toLowerCase().includes(q) ||
+        (item.fileName || "").toLowerCase().includes(q)
+    );
+    res.json(filtered);
+});
+
+app.post("/api/posts", upload.single("photo"), (req, res) => {
+    const note = (req.body.note || "").trim();
+    if (!note && !req.file) {
+        return res.status(400).json({ error: "Provide a note or a photo/video." });
+    }
+
+    const author = (req.body.author || "").trim().slice(0, 32) || "Anonymous";
+    const posts = readPosts();
+    const newPost = {
+        id: Date.now().toString(),
+        author,
+        note,
+        fileName: req.file ? req.file.originalname : null,
+        fileUrl: req.file ? `/uploads/${req.file.filename}` : null,
+        createdAt: new Date().toISOString()
+    };
+
+    posts.unshift(newPost);
+    writePosts(posts);
+    res.status(201).json(newPost);
+});
+
+app.listen(PORT, () => {
+    console.log(`Server is running on http://localhost:${PORT}`)});
